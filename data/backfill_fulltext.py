@@ -42,7 +42,17 @@ DB_FILE = Path(os.environ.get("ARTICLES_DB", REPO_ROOT / "data" / "articles.db")
 
 # Statuses, die auf einen Endzustand hindeuten — erneut zu versuchen ist
 # sinnlos (Paywall, robots-gesperrt, HTTP 410 gone, HTTP 404 nicht vorhanden).
-TERMINAL_STATUSES = ("paywall", "blocked", "http_410", "http_404")
+#: Statuses a retry cannot fix. ``blocked`` covers robots.txt denials *and*
+#: bot-challenge walls (JavaScript interstitials); ``dns_gone`` covers hosts
+#: that do not exist (EAI_NONAME). Both are permanent.
+TERMINAL_STATUSES = (
+    "paywall",
+    "blocked",
+    "http_410",
+    "http_404",
+    "dns_gone",
+    "ip_blocked",
+)
 
 
 def generate_id(url: str) -> str:
@@ -138,11 +148,26 @@ def fetch_candidates(
     ]
 
 
+def _host_of(url: str) -> str:
+    """Host of a URL, lowercased.
+
+    The scraper keys its per-domain state on the URL host, but the
+    ``articles.domain`` column was filled by the importer from the raw URL
+    and is not normalised (``washingtonpost.com`` vs.
+    ``www.washingtonpost.com``). Comparing the two directly silently
+    mismatches, so the host is derived from the URL here as well.
+    """
+    from urllib.parse import urlparse
+
+    return (urlparse(url).netloc or "").lower()
+
+
 def apply_results(
     conn: sqlite3.Connection,
     candidates: list[dict],
     results: list[ExtractResult],
     dry_run: bool,
+    unreachable_domains: set[str] | None = None,
 ) -> tuple[int, int]:
     """Write files and update the database. Returns (written, updated)."""
     now = datetime.now()
@@ -151,15 +176,32 @@ def apply_results(
 
     for cand, res in zip(candidates, results):
         if not res.success:
+            status = res.content_status
+            message = res.error
+            if (
+                status == "error"
+                and unreachable_domains
+                and _host_of(cand["url"]) in unreachable_domains
+            ):
+                # The reachability breaker judged this domain unreachable.
+                # The URLs that failed before the breaker tripped carry a
+                # retryable "error" status even though the domain's verdict
+                # applies to them too. Reconcile them, otherwise the same
+                # URLs are re-fetched in every future run.
+                status = "ip_blocked"
+                message = (
+                    "fail breaker open: domain unreachable (timeouts/connection errors) "
+                    f"— {message}"
+                )
             # Record the failure reason so the next run knows what to expect.
             if not dry_run:
                 conn.execute(
                     "UPDATE articles SET content_status = ?, http_status = ?, "
                     "error_message = ? WHERE id = ?",
                     (
-                        res.content_status,
+                        status,
                         res.status_code,
-                        res.error[:500],
+                        message[:500],
                         cand["id"],
                     ),
                 )
@@ -263,7 +305,13 @@ async def run(args: argparse.Namespace) -> int:
 
         conn = sqlite3.connect(DB_FILE)
         try:
-            written, _ = apply_results(conn, chunk, results, dry_run=False)
+            written, _ = apply_results(
+                conn,
+                chunk,
+                results,
+                dry_run=False,
+                unreachable_domains=scraper.unreachable_domains,
+            )
         finally:
             conn.close()
 

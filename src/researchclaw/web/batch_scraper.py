@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -53,6 +54,24 @@ DEFAULT_PER_DOMAIN_DELAY = 1.0
 DEFAULT_TIMEOUT = 25.0
 DEFAULT_MAX_RETRIES = 2
 MIN_CONTENT_CHARS = 200
+
+#: Markers of an interstitial / JavaScript wall. A page that contains one of
+#: these and almost no article text is a bot challenge, not a short article.
+#: It must be classified as blocked (terminal) instead of ``too_short``,
+#: otherwise every future run re-fetches it and fails again forever.
+CHALLENGE_MARKERS = (
+    "please enable javascript",
+    "enable javascript to continue",
+    "checking your browser",
+    "verify you are human",
+    "are you a robot",
+    "just a moment",
+    "attention required",
+    "access denied",
+    "captcha",
+    "security checkpoint",
+    "ddos protection",
+)
 ROBOTS_TIMEOUT = 10.0
 
 # Status codes worth retrying: transient server/network conditions.
@@ -157,6 +176,10 @@ class ExtractResult:
             return "success"
         if self.error.startswith("robots"):
             return "blocked"
+        if self.error.startswith("bot challenge"):
+            # A challenge wall is answered with HTTP 200 but can never be
+            # extracted by a plain HTTP client. Terminal, not retryable.
+            return "blocked"
         if self.status_code == 403:
             return "paywall"
         if self.status_code in (401, 402):
@@ -167,6 +190,23 @@ class ExtractResult:
         if self.status_code == 200:
             # Die Antwort kam, aber der Inhalt liess sich nicht extrahieren.
             return "too_short"
+        if "name or service not known" in self.error.lower():
+            # EAI_NONAME: the host does not exist. That is a definitive
+            # negative, not a transient failure — retrying it every run
+            # never succeeds.
+            return "dns_gone"
+        lowered = self.error.lower()
+        if "fail breaker open: domain unreachable" in lowered:
+            # The reachability breaker opened for this domain: three
+            # consecutive timeouts/connection errors. The domain is not
+            # reachable from here, so re-attempting it in every future run
+            # only burns the timeout budget again.
+            return "ip_blocked"
+        if "server disconnected without sending a response" in lowered:
+            # The TCP/TLS connection was accepted, but the server closed it
+            # without a single HTTP response line. That is a refusal at the
+            # edge, not a mid-transfer hiccup.
+            return "ip_blocked"
         if self.error:
             # Kein HTTP-Status: Timeout, Verbindungsabbruch, DNS-Fehler.
             # Das ist ein Fehler, kein "zu kurzer Inhalt".
@@ -303,10 +343,16 @@ class BatchScraper:
 
         fetch = await self._fetch(url)
         if fetch.error or not fetch.html:
+            error = fetch.error or "empty response"
+            if fetch.html and _is_challenge_page(fetch.html):
+                # A bot challenge answered with 429 (Vercel Security
+                # Checkpoint and similar). A plain HTTP client can never
+                # pass it, so it must not stay in the candidate set.
+                error = "bot challenge / javascript wall"
             return ExtractResult(
                 url=url,
                 status_code=fetch.status_code,
-                error=fetch.error or "empty response",
+                error=error,
                 elapsed_seconds=time.monotonic() - t0,
             )
 
@@ -335,6 +381,7 @@ class BatchScraper:
                 last_error = ""
                 last_status: int | None = None
                 last_retry_after: float | None = None
+                last_html = ""
                 backoff = DEFAULT_429_BACKOFF
                 for attempt in range(self.max_retries + 1):
                     # The breaker is checked per attempt, not once per URL:
@@ -360,14 +407,40 @@ class BatchScraper:
                     last_error = result.error
                     last_status = result.status_code
                     last_retry_after = result.retry_after
+                    last_html = result.html
                     if result.status_code is None:
                         # Timeout, DNS-Fehler, Verbindungsabbruch: der Host
                         # antwortet gar nicht. Ein Retry kostet nur erneut
                         # timeout Sekunden — und bei 12 URLs derselben Domain
                         # blockiert das den Chunk minutenlang. Also: zaehlen,
                         # aber nicht wiederholen.
-                        self._note_failed(domain)
+                        if self._note_failed(domain):
+                            # This failure is the one that tripped the
+                            # reachability breaker. The domain is now
+                            # declared unreachable, so the URL must carry
+                            # that verdict — otherwise the URLs that opened
+                            # the breaker keep a retryable status while the
+                            # ones skipped by it are marked terminal.
+                            return FetchResult(
+                                url=url,
+                                status_code=result.status_code,
+                                html=result.html,
+                                error=(
+                                    "fail breaker open: domain unreachable "
+                                    f"(timeouts/connection errors) — {result.error}"
+                                ),
+                            )
                         return result
+                    if result.status_code == 429 and _is_challenge_page(result.html):
+                        # A challenge answered with 429 is not a rate limit:
+                        # waiting and re-asking with the same identity gets the
+                        # same wall. Stop here and record it as blocked.
+                        return FetchResult(
+                            url=url,
+                            status_code=429,
+                            html=result.html,
+                            error="bot challenge / javascript wall",
+                        )
                     if result.status_code == 429:
                         wait = result.retry_after if result.retry_after is not None else backoff
                         self._note_throttled(domain, wait)
@@ -382,6 +455,7 @@ class BatchScraper:
                 return FetchResult(
                     url=url,
                     status_code=last_status,
+                    html=last_html,
                     error=last_error,
                     retry_after=last_retry_after,
                 )
@@ -410,8 +484,20 @@ class BatchScraper:
                 domain, cooldown,
             )
 
-    def _note_failed(self, domain: str) -> None:
-        """Count a non-HTTP failure (timeout, reset, DNS) for the domain."""
+    @property
+    def unreachable_domains(self) -> set[str]:
+        """Domains the reachability breaker judged unreachable in this run."""
+        return {
+            domain
+            for domain, until in self._domain_fail_breaker.items()
+            if until > time.monotonic()
+        }
+
+    def _note_failed(self, domain: str) -> bool:
+        """Count a non-HTTP failure (timeout, reset, DNS) for the domain.
+
+        Returns True when this failure opened the reachability breaker.
+        """
         strikes = self._domain_fail_strikes.get(domain, 0) + 1
         self._domain_fail_strikes[domain] = strikes
         if strikes >= self.max_fail_strikes:
@@ -420,6 +506,8 @@ class BatchScraper:
                 "domain %s unreachable %d times — skipping it for %.0fs",
                 domain, strikes, self.fail_breaker_cooldown,
             )
+            return True
+        return False
 
     def _fail_breaker_open(self, domain: str) -> bool:
         """True while a domain is skipped because it does not answer us."""
@@ -471,10 +559,15 @@ class BatchScraper:
             ) as client:
                 resp = await client.get(url)
                 html = resp.text
+                # Keep the body for 429 as well: some hosts answer a bot
+                # challenge with HTTP 429 plus a "Security Checkpoint" page.
+                # That is a terminal challenge, not a rate limit, and the two
+                # can only be told apart by looking at the body.
+                keep_body = resp.status_code in (200, 429)
                 return FetchResult(
                     url=url,
                     status_code=resp.status_code,
-                    html=html if resp.status_code == 200 else "",
+                    html=html if keep_body else "",
                     error="" if resp.status_code == 200 else f"HTTP {resp.status_code}",
                     elapsed_seconds=time.monotonic() - t0,
                     retry_after=_parse_retry_after(resp.headers.get("Retry-After")),
@@ -613,8 +706,22 @@ class BatchScraper:
             return ExtractResult(url=url, error=f"extract failed: {exc}")
 
         if not markdown or len(markdown.strip()) < MIN_CONTENT_CHARS:
+            # A challenge / JS wall returns HTTP 200 with a tiny placeholder
+            # page. Treating it as "too short" keeps it in the candidate set
+            # of every future run. Classify it as blocked instead, so the
+            # crawl stops re-fetching a page that a plain HTTP client can
+            # never extract.
+            if _is_challenge_page(html):
+                return ExtractResult(
+                    url=url,
+                    error="bot challenge / javascript wall",
+                    status_code=200,
+                )
             return ExtractResult(
-                url=url, error="content too short", word_count=len(markdown.split()) if markdown else 0
+                url=url,
+                error="content too short",
+                status_code=200,
+                word_count=len(markdown.split()) if markdown else 0,
             )
 
         return ExtractResult(
@@ -628,6 +735,23 @@ class BatchScraper:
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
+
+
+def _is_challenge_page(html: str) -> bool:
+    """True when the response is a bot challenge / JS wall, not an article.
+
+    Detects the interstitial by its visible text, not by the HTTP status:
+    these walls answer with 200 and a placeholder body.
+    """
+    if not html:
+        return False
+    text = re.sub(r"<script.*?</script>", " ", html, flags=re.S | re.I)
+    text = re.sub(r"<style.*?</style>", " ", text, flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip().lower()
+    if not text:
+        return False
+    return any(marker in text for marker in CHALLENGE_MARKERS)
 
 
 def _domain_of(url: str) -> str:

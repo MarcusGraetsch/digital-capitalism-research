@@ -56,3 +56,4 @@ data/.seed/
 
 # Runtime cache
 src/.researchclaw_cache/
+.researchclaw_cache/

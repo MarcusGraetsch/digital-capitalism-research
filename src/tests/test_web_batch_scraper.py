@@ -17,6 +17,7 @@ from researchclaw.web.batch_scraper import (
     ScrapeStats,
     _domain_of,
     _extract_title,
+    _is_challenge_page,
     _parse_retry_after,
     markdown_to_frontmatter_body,
 )
@@ -68,10 +69,122 @@ class TestExtractResult:
         r = ExtractResult(url="u", status_code=200, error="content too short")
         assert r.content_status == "too_short"
 
+    def test_status_blocked_for_bot_challenge(self):
+        r = ExtractResult(url="u", status_code=200, error="bot challenge / javascript wall")
+        assert r.content_status == "blocked"
+
+    def test_status_blocked_for_challenge_on_429(self):
+        r = ExtractResult(url="u", status_code=429, error="bot challenge / javascript wall")
+        assert r.content_status == "blocked"
+
+    def test_status_dns_gone_for_nonexistent_host(self):
+        r = ExtractResult(url="u", error="ConnectError: [Errno -2] Name or service not known")
+        assert r.content_status == "dns_gone"
+
+    def test_status_error_for_timeout(self):
+        r = ExtractResult(url="u", error="ReadTimeout: The read operation timed out")
+        assert r.content_status == "error"
+
+    def test_status_ip_blocked_for_reachability_breaker(self):
+        r = ExtractResult(
+            url="u",
+            error="fail breaker open: domain unreachable (timeouts/connection errors)",
+        )
+        assert r.content_status == "ip_blocked"
+
+    def test_status_ip_blocked_for_breaker_tripping_error(self):
+        r = ExtractResult(
+            url="u",
+            error=(
+                "fail breaker open: domain unreachable (timeouts/connection errors) "
+                "— ReadTimeout: The read operation timed out"
+            ),
+        )
+        assert r.content_status == "ip_blocked"
+
+    def test_status_ip_blocked_for_refused_connection(self):
+        r = ExtractResult(
+            url="u",
+            error="RemoteProtocolError: Server disconnected without sending a response.",
+        )
+        assert r.content_status == "ip_blocked"
+
 
 # ---------------------------------------------------------------------------
 # ScrapeStats
 # ---------------------------------------------------------------------------
+
+
+class TestChallengeDetection:
+    """A JS wall answers with HTTP 200 and a tiny placeholder body.
+
+    Classifying it as ``too_short`` keeps it in the candidate set of every
+    future run, so the crawl re-fetches a page it can never extract.
+    """
+
+    def test_detects_javascript_wall(self):
+        html = (
+            "<html><body><div>Please enable JavaScript to continue using "
+            "this application.</div></body></html>"
+        )
+        assert _is_challenge_page(html)
+
+    def test_detects_verification_wall(self):
+        assert _is_challenge_page("<html><body>Verify you are human</body></html>")
+
+    def test_ignores_normal_article(self):
+        html = "<html><body><article>" + ("text " * 100) + "</article></body></html>"
+        assert not _is_challenge_page(html)
+
+    def test_ignores_empty_html(self):
+        assert not _is_challenge_page("")
+
+    def test_detects_vercel_security_checkpoint(self):
+        html = "<html><head><title>Vercel Security Checkpoint</title></head><body></body></html>"
+        assert _is_challenge_page(html)
+
+    def test_extract_classifies_challenge_as_blocked(self):
+        scraper = BatchScraper()
+        html = (
+            "<html><head><title>x</title></head><body><div>Please enable "
+            "JavaScript to continue using this application.</div></body></html>"
+        )
+        res = scraper._extract(html, "https://example.org/a")
+        assert not res.success
+        assert res.content_status == "blocked"
+
+    def test_extract_still_reports_too_short_for_short_article(self):
+        scraper = BatchScraper()
+        html = "<html><body><article>short teaser</article></body></html>"
+        res = scraper._extract(html, "https://example.org/a")
+        assert res.content_status == "too_short"
+
+
+class TestChallengeOn429:
+    """A bot challenge answered with 429 must not be retried as a rate limit."""
+
+    def test_challenge_429_is_not_retried(self, monkeypatch):
+        scraper = BatchScraper(max_retries=3)
+        calls = {"n": 0}
+
+        async def fake_fetch(url):
+            calls["n"] += 1
+            return FetchResult(
+                url=url,
+                status_code=429,
+                html="<html><head><title>Vercel Security Checkpoint</title></head><body></body></html>",
+                error="HTTP 429",
+            )
+
+        monkeypatch.setattr(scraper, "_fetch", fake_fetch)
+
+        async def allow(url):
+            return True
+
+        monkeypatch.setattr(scraper, "_robots_allows", allow)
+        res = asyncio.run(scraper.scrape("https://example.org/a"))
+        assert res.content_status == "blocked"
+        assert calls["n"] == 1
 
 
 class TestScrapeStats:
@@ -532,7 +645,10 @@ class TestFailBreaker:
             s.scrape_many([f"https://example.com/{i}" for i in range(5)])
         )
         assert len(calls) == 1
-        assert sum("fail breaker" in r.error for r in results) == 4
+        # All five URLs carry the domain verdict: the URL that tripped the
+        # breaker included, plus the four the breaker skipped.
+        assert sum("fail breaker" in r.error for r in results) == 5
+        assert all(r.content_status == "ip_blocked" for r in results)
 
     def test_fail_breaker_is_per_domain(self):
         s = BatchScraper(max_fail_strikes=1)
