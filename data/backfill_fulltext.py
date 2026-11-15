@@ -116,11 +116,19 @@ def fetch_candidates(
     include_terminal: bool = False,
 ) -> list[dict]:
     """Select articles that still need a fulltext."""
-    where = ["(fulltext_path IS NULL OR fulltext_path = '')"]
+    # Two independent reasons to (re)fetch:
+    #   1. no fulltext file at all
+    #   2. a file exists but was never filled (word_count == 0)
+    # These are alternatives, not requirements — an article with a fulltext_path
+    # AND word_count == 0 still needs a refetch. Joining them with AND would
+    # make --include-missing-words a no-op for exactly the rows it targets.
+    needs = ["(fulltext_path IS NULL OR fulltext_path = '')"]
+    if include_missing_words:
+        needs.append("(word_count IS NULL OR word_count = 0)")
+
+    where = ["(" + " OR ".join(needs) + ")"]
     params: list = []
 
-    if include_missing_words:
-        where.append("(word_count IS NULL OR word_count = 0)")
     if domains:
         placeholders = ",".join("?" for _ in domains)
         where.append(f"domain IN ({placeholders})")
