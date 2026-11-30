@@ -47,6 +47,23 @@ if [[ $DRY_RUN -eq 1 ]]; then
     log "⚠️  DRY RUN — Keine Änderungen"
 fi
 
+# --- PHASE 0: Pre-Flight Proxy-Check ---
+# blogwatcher ist ein Go-Binary. ainowinstitute.org blockt Go-/curl-TLS-
+# Fingerprints per Cloudflare mit 403 (Python requests kommt durch). Deshalb
+# holt ainow-feed-proxy.py die Feed-XML und blogwatcher liest sie lokal.
+# Steht der Proxy, fällt der AI-Now-Feed still wieder aus — deshalb hier prüfen.
+log "🔌 Phase 0: Pre-Flight (Feed-Proxy)"
+if ! curl -fsS --max-time 10 http://127.0.0.1:8931/health > /dev/null 2>&1; then
+    log "   ⚠️  ainow-feed-proxy antwortet nicht — starte Dienst neu"
+    systemctl restart ainow-feed-proxy.service >> "$LOG_FILE" 2>&1 || true
+    sleep 3
+    if curl -fsS --max-time 10 http://127.0.0.1:8931/health > /dev/null 2>&1; then
+        log "   ✅ Proxy wiederhergestellt"
+    else
+        log "   ❌ Proxy weiterhin down — AI-Now-Feed wird diesen Lauf ausfallen"
+    fi
+fi
+
 # --- PHASE 1: Blogwatcher RSS Scan ---
 log "🔍 Phase 1: RSS-Feed Scan (blogwatcher)"
 cd "$RESEARCH_DIR"
