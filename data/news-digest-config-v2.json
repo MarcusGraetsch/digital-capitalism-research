@@ -1,22 +1,6 @@
 {
   "feeds": [
     {
-      "name": "LabourNet Germany",
-      "url": "https://www.labournet.de/rss.xml",
-      "category": "labor-de",
-      "priority": "critical",
-      "dimension": "geography-de",
-      "description": "Primärquelle für deutsche Arbeitskämpfe und Gewerkschaftsnews"
-    },
-    {
-      "name": "Jacobin",
-      "url": "https://jacobin.com/feed",
-      "category": "left-analysis",
-      "priority": "critical",
-      "dimension": "geography-us",
-      "description": "Linie Analysen USA und globale politische Ökonomie"
-    },
-    {
       "name": "Human Rights Watch",
       "url": "https://www.hrw.org/news.rss",
       "category": "human-rights",
@@ -39,14 +23,6 @@
       "priority": "high",
       "dimension": "topic-legal",
       "description": "Rechtliche Entwicklungen, DSA/DMA, Grundrechte"
-    },
-    {
-      "name": "Rest of World",
-      "url": "https://restofworld.org/feed/",
-      "category": "global-south",
-      "priority": "high",
-      "dimension": "geography-global",
-      "description": "Technologie und Arbeit im Globalen Süden"
     },
     {
       "name": "Institute of Network Cultures",
@@ -105,28 +81,12 @@
       "description": "Sozialwissenschaftliche Vorabdrucke"
     },
     {
-      "name": "AI Now Institute",
-      "url": "https://ainowinstitute.org/feed",
-      "category": "ai-policy",
-      "priority": "high",
-      "dimension": "topic-ai",
-      "description": "KI-Policy und kritische Informatik"
-    },
-    {
       "name": "Data & Society",
       "url": "https://datasociety.net/feed/",
       "category": "research",
       "priority": "high",
       "dimension": "topic-research",
       "description": "Soziologie der Daten und Automatisierung"
-    },
-    {
-      "name": "Netzpolitik.org",
-      "url": "https://netzpolitik.org/feed/",
-      "category": "tech-policy",
-      "priority": "high",
-      "dimension": "geography-de",
-      "description": "Deutschsprachige Digitalpolitik"
     },
     {
       "name": "IG Metall Digital",
@@ -223,22 +183,6 @@
       "priority": "medium",
       "dimension": "geography-de",
       "description": "Deutschsprachige Tech-Kritik"
-    },
-    {
-      "name": "Logic(s) Magazine",
-      "url": "https://logicmag.io/feed/",
-      "category": "tech-culture",
-      "priority": "low",
-      "dimension": "topic-culture",
-      "description": "Tech-Kultur Essays"
-    },
-    {
-      "name": "Real Life Mag",
-      "url": "https://reallifemag.com/feed/",
-      "category": "tech-culture",
-      "priority": "low",
-      "dimension": "topic-culture",
-      "description": "Alltag und Technologie"
     },
     {
       "name": "Radical AI Network",
@@ -515,8 +459,32 @@
     "lookback_days": 7
   },
   "dimensions": {
-    "geography": ["de", "eu", "us", "uk", "global", "ch"],
-    "topic": ["labor", "platforms", "legal", "ai", "economics", "theory", "surveillance", "justice", "culture", "mainstream"],
-    "actors": ["unions", "ngo", "media", "movements", "research"]
+    "geography": [
+      "de",
+      "eu",
+      "us",
+      "uk",
+      "global",
+      "ch"
+    ],
+    "topic": [
+      "labor",
+      "platforms",
+      "legal",
+      "ai",
+      "economics",
+      "theory",
+      "surveillance",
+      "justice",
+      "culture",
+      "mainstream"
+    ],
+    "actors": [
+      "unions",
+      "ngo",
+      "media",
+      "movements",
+      "research"
+    ]
   }
 }
