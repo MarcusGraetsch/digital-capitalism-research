@@ -10,9 +10,17 @@ from datetime import datetime, timedelta
 
 RESEARCH_DIR = "/root/.openclaw/workspace/research"
 
+
+def get_total_article_count(cursor):
+    """Return the current total from the same database as the digest."""
+    cursor.execute('SELECT COUNT(*) FROM articles')
+    return cursor.fetchone()[0]
+
+
 def generate_weekly_digest():
     conn = sqlite3.connect(f'{RESEARCH_DIR}/articles.db')
     cursor = conn.cursor()
+    total_count = get_total_article_count(cursor)
     
     # Count new articles
     cursor.execute('''
@@ -47,7 +55,7 @@ def generate_weekly_digest():
     message += f"📅 {datetime.now().strftime('%d.%m.%Y')}\n"
     message += "=" * 40 + "\n\n"
     message += f"📈 Diese Woche: {new_count} neue Artikel\n"
-    message += f"📦 Gesamt: ~1800 Artikel in DB\n\n"
+    message += f"📦 Gesamt: {total_count} Artikel in DB\n\n"
     message += "⚠️ ALGORITHMISCHE VORAUSWAHL\n"
     message += "   Kriterien: Domain-Reputation, Autor, Themen-Match\n"
     message += "   Qualität erst nach Lesen bewertbar!\n\n"
