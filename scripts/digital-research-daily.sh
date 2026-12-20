@@ -164,6 +164,20 @@ conn.close()
 " 2>/dev/null || echo "N/A")
 log "   📊 DB-Stand nach Import: $DB_AFTER Artikel"
 
+# --- PHASE 4b: Volltext nachholen ---
+# Der RSS-Import speichert nur Metadaten. Ohne diesen Schritt wächst der
+# Rückstand täglich: Die Artikel bleiben auf 'new' ohne Volltext, und die
+# Coverage-Zählung im Wochenbriefing bleibt für diese Artikel leer.
+# Limit klein halten: labournet.de verlangt laut robots.txt 20 Sekunden Pause
+# zwischen Abrufen, das Skript fragt das von daher selbst ab.
+log "⚙️  Phase 4b: Volltext nachholen (max. 10 Artikel)"
+BACKFILL_DIR="$PWD"
+cd "$RESEARCH_DIR" || true
+python3 data/backfill_fulltext.py --apply --limit 10 \
+  --per-domain-delay 20 --per-domain-concurrency 1 --chunk-size 5 \
+  >> "$LOG_FILE" 2>&1 || true
+cd "$BACKFILL_DIR" || true
+
 # --- Abschluss ---
 DURATION=$(($(date +%s) - $(date -d "$(head -2 "$LOG_FILE" | tail -1 | cut -d'[' -f2 | cut -d']' -f1)" +%s 2>/dev/null || echo 0)))
 log "✅ Tages-Scan abgeschlossen"
