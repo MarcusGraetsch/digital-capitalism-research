@@ -44,6 +44,31 @@
       "name": "Karl Marx",
       "openalex_id": "A5111412543",
       "focus": "Klassische politische Oekonomie, Arbeitswertlehre"
+    },
+    {
+      "name": "W. Ross Ashby",
+      "openalex_id": "A5025783511",
+      "focus": "Fruehe Kybernetik, Homoeostase"
+    },
+    {
+      "name": "Heinz von Foerster",
+      "openalex_id": "A5008120092",
+      "focus": "Kybernetik der zweiten Ordnung, Konstruktivismus"
+    },
+    {
+      "name": "Hartmut Rosa",
+      "openalex_id": "A5086658979",
+      "focus": "Beschleunigung, Resonanz"
+    },
+    {
+      "name": "Rahel Jaeggi",
+      "openalex_id": "A5019711013",
+      "focus": "Immanente Kritik, Kapitalismus-Debatte"
+    },
+    {
+      "name": "David Ricardo",
+      "openalex_id": "A5114259518",
+      "focus": "Klassische politische Oekonomie, Werttheorie"
     }
   ],
   "keyword_searches": [
