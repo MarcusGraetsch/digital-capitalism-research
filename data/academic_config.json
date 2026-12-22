@@ -29,6 +29,21 @@
       "name": "Julie E. Cohen",
       "openalex_id": "A5087973237",
       "focus": "Platform governance, information law"
+    },
+    {
+      "name": "Norbert Wiener",
+      "openalex_id": "A5077097325",
+      "focus": "Fruehe Kybernetik, Feedback-Regelung"
+    },
+    {
+      "name": "Axel Honneth",
+      "openalex_id": "A5044263016",
+      "focus": "Deutsche Kritische Theorie, Anerkennung"
+    },
+    {
+      "name": "Karl Marx",
+      "openalex_id": "A5111412543",
+      "focus": "Klassische politische Oekonomie, Arbeitswertlehre"
     }
   ],
   "keyword_searches": [
@@ -59,6 +74,18 @@
     {
       "query": "platform cooperativism",
       "priority": "low"
+    },
+    {
+      "query": "feedback control",
+      "priority": "high"
+    },
+    {
+      "query": "recognition theory",
+      "priority": "high"
+    },
+    {
+      "query": "labour theory of value",
+      "priority": "high"
     }
   ],
   "settings": {
